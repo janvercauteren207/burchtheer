@@ -337,7 +337,7 @@ const HALLS = {
   chapel:    { name: 'Kapel', w: 3, h: 3, cost: 320, hp: 600, lvl: 5, max: 1, fx: l => `meer moreel, ${Math.min(90, 30 * l)}% kans dat verraad uitkomt, +${5 * l}% EXP`, desc: 'Moed voor wie op de muur staat.' },
   greathall: { name: 'Ridderzaal', w: 4, h: 3, cost: 500, hp: 900, lvl: 6, max: 1, fx: l => `ridders in dienst, ${4 + 4 * l} ridders maximaal, +${8 * l}% EXP`, desc: 'Hier eten, zweren en beraadslagen je ridders.' },
   workshop:  { name: 'Timmerwerkplaats', w: 3, h: 3, cost: 380, hp: 600, lvl: 6, max: 1, fx: l => `+${15 * l}% belegwapens, herstelt ${18 * l}% schade tussen golven`, desc: 'Timmerlui voor herstel en werktuigen.' },
-  stables:   { name: 'Stallen', w: 3, h: 2, cost: 400, hp: 500, lvl: 7, max: 1, fx: l => `+${20 * l}% loopsnelheid, sterkere uitvallen`, desc: 'Strijdrossen maken een uitval mogelijk.' },
+  stables:   { name: 'Stallen', w: 3, h: 2, cost: 400, hp: 500, lvl: 7, max: 1, fx: l => `+${20 * l}% loopsnelheid, sterkere uitvallen`, desc: 'Strijdrossen: je ridders rijden door een poort uit voor een uitval of achtervolging.' },
   signal:    { name: 'Duiventoren', w: 2, h: 2, cost: 350, hp: 450, lvl: 9, max: 1, fx: l => `${Math.min(95, 40 + 20 * l)}% kans om een schijnaanval te doorzien, ontzet komt sneller`, desc: 'Verkenners en postduiven.' },
 };
 const HALL_MAX_LVL = 5;
@@ -373,7 +373,7 @@ const TACTICS = [
   { id: 'ram',       wave: 5,  name: 'Stormram', desc: 'Een overdekte ram beukt op je poort terwijl voetvolk volgt.', counter: 'Ballista, pekketel bij de poort, slotgracht.' },
   { id: 'pincer',    wave: 6,  name: 'Tangbeweging', desc: 'Gelijktijdige aanval langs twee kanten.', counter: 'Verdeel je troepen en hou een reserve achter.' },
   { id: 'weak',      wave: 7,  name: 'Zwakke plek zoeken', desc: 'De veldheer verkent je muren en valt de zwakste kant aan.', counter: 'Kijk naar de verdedigingsanalyse en versterk je zwakste zijde.' },
-  { id: 'feint',     wave: 9,  name: 'Schijnaanval', desc: 'Trommels en banieren aan één kant; de echte stoot komt elders.', counter: 'Stuur niet alles meteen. Een duiventoren doorziet de list.' },
+  { id: 'feint',     wave: 9,  name: 'Schijnaanval', desc: 'Trommels en banieren aan één kant; tegelijk komt de echte stoot elders.', counter: 'Hou reserves achter en trap er niet meteen in: je weet pas na enkele seconden waar de hoofdmacht komt. Een duiventoren doorziet de list.' },
   { id: 'siegetower',wave: 11, name: 'Belegtoren', desc: 'Een rijdende toren zet soldaten over je muur heen.', counter: 'Slotgracht, ballista, blijde.' },
   { id: 'bombard',   wave: 12, name: 'Beschieting', desc: 'Katapulten slopen muren en torens van op afstand.', counter: 'Eigen katapult of blijde als tegenvuur, of een uitval.' },
   { id: 'sap',       wave: 14, name: 'Ondermijning', desc: 'Sappeurs graven onder je muur tot hij instort.', counter: 'Slotgracht vol water; speerknechten vlakbij.' },
@@ -1385,6 +1385,7 @@ function beginFight() {
   B.lull = 0; B.hold = false; B.stepStart = 0; B.nextPulse = 0; B.sortieUsed = false;
   say('De eindeloze stroom is begonnen. Hou stand zolang je kunt!', 'bad'); sfx('horn');
 }
+const FEINT_REVEAL = 10;      // zoveel seconden nadat de list begon, ziet je wacht wie de hoofdmacht werkelijk is
 function launchAssault() {
   B.lull = 0; B.hold = false; B.stepStart = B.time;
   B.sortieUsed = false; B.prompt = null; B.retreatDone = false; B.ambushAt = 0; B.fleeAt = 0; B.drum = 0;
@@ -1392,7 +1393,8 @@ function launchAssault() {
   const has = id => p.tactics.includes(id);
   chooseSides(p, sectorCounts(), true);
   B.night = has('night');
-  const main = has('feint') ? 15 : has('bombard') ? 9 : 0;
+  // bij een schijnaanval komt de echte stoot tegelijk: wie zijn troepen te vroeg verdeelt, laat de echte kant open
+  const main = has('bombard') ? 9 : 0;
   // ze komen niet allemaal tegelijk: in groepen na elkaar (bij een bestorming tijdens een beleg wel)
   const probe = has('probe'), groups = B.mode === 'storm' ? 1 : 3, gap = probe ? 7 : 5.5, n = p.troops.length;
   p.troops.forEach((type, i) => {
@@ -1408,7 +1410,7 @@ function launchAssault() {
     B.drum = 6;
     const chance = hallSum('signal') ? Math.min(.95, .4 + .2 * hallSum('signal')) : 0;
     if (Math.random() < chance) say(`Duivenpost: dat is schijn! De hoofdmacht komt uit het ${SIDE_NAME[p.sides[0]]}.`, 'good');
-    B.feintReveal = B.time + main;
+    B.feintReveal = B.time + FEINT_REVEAL;
   } else B.feintReveal = 0;
   if (has('weak')) say(`${head}. De veldheer heeft gekozen: aanval in het ${SIDE_NAME[p.sides[0]]}!`, 'warn');
   else if (!has('feint')) say(`${head} – ${B.report.names[0]}: ${B.report.dir}`, 'warn');
@@ -1783,47 +1785,244 @@ function updateShooters(dt, b) {
   }
 }
 
-/* ---------- uitval en schijnterugtocht ---------- */
-function canSortie() { return B && B.phase === 'fight' && !B.sortieUsed && hallSum('stables') > 0 && B.defenders.filter(d => d.t === 'knight' && !d.dead).length >= 2; }
-function sortie() {
-  if (!canSortie()) return false;
-  const knights = B.defenders.filter(d => d.t === 'knight' && !d.dead);
-  const lvl = hallSum('stables');
-  const targets = B.enemies.filter(e => !e.dead && ENEMIES[e.type].big).sort((a, b) => (ENEMIES[b.type].bomb ? 1 : 0) - (ENEMIES[a.type].bomb ? 1 : 0));
-  const n = Math.min(targets.length, Math.floor(knights.length / 3) + lvl);
-  for (let i = 0; i < n; i++) { burst(targets[i].x, targets[i].y, '#ffb347', 16, 3); hurtEnemy(targets[i], targets[i].max * .8, 'stone'); }
-  let lost = 0;
-  for (const k of knights) if (Math.random() < .14 - lvl * .02) { hurtDefender(k, 1e9); lost++; }
-  if (!targets.length) for (const e of B.enemies.filter(e => !e.dead).slice(0, knights.length * 2)) hurtEnemy(e, e.max * .7, 'stone');
-  B.sortieUsed = true; B.sortieAt = B.time; sfx('horn');
-  say(`Uitval! Je ridders treffen ${n || 'de voorste rijen'}${n ? ' belegwerktuig(en)' : ''}${lost ? `, ${lost} ridder(s) sneuvelen` : ''}.`, 'good');
+/* ---------- uitval en achtervolging: de ridders verlaten zichtbaar de burcht ----------
+   Ze verzamelen bij een poort, rijden naar buiten, vallen aan (of zetten de vluchtende vijand na)
+   en keren daarna terug achter de muren. Wat ze onderweg raken, gebeurt echt op het slagveld. */
+const RIDE = 1.85;                                   // een strijdros loopt zoveel sneller dan een man te voet
+const liveGates = () => S.structs.filter(s => s.hp > 0 && STRUCTS[s.t] && STRUCTS[s.t].cat === 'poort');
+function gatePorts(s) {
+  const dir = WALKDIR4.find(([dx, dy]) => outside[idx(s.x + dx, s.y + dy)]);
+  if (!dir) return null;
+  const [dx, dy] = dir, cx = s.x + .5, cy = s.y + .5;
+  return { s, cx, cy, dx, dy, ix: cx - dx * 1.7, iy: cy - dy * 1.7, ox: cx + dx * 3.6, oy: cy + dy * 3.6 };
+}
+function bestGate(tx, ty) {
+  let best = null, bd = 1e9;
+  for (const s of liveGates()) {
+    const p = gatePorts(s);
+    if (!p) continue;
+    const d = Math.hypot(p.ox - tx, p.oy - ty);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+/* Ruiters rijden om de burcht heen in plaats van erdoor: een kleine zichtgraaf rond de omheining */
+function castleBox() {
+  if (B.boxVer === mapVersion && B.box) return B.box;
+  let x0 = 99, y0 = 99, x1 = -1, y1 = -1;
+  for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) if (!outside[idx(x, y)]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const lim = v => clamp(v, 1, MAP - 1), r = 3.2;
+  B.boxVer = mapVersion;
+  B.box = x1 < 0 ? null : {
+    x0: x0 - .6, y0: y0 - .6, x1: x1 + 1.6, y1: y1 + 1.6,
+    ring: [[lim(x0 - r), lim(y0 - r)], [lim(x1 + 1 + r), lim(y0 - r)], [lim(x1 + 1 + r), lim(y1 + 1 + r)], [lim(x0 - r), lim(y1 + 1 + r)]],
+  };
+  return B.box;
+}
+function segHitsBox(ax, ay, bx, by, R) {
+  const inside = (x, y) => x > R.x0 && x < R.x1 && y > R.y0 && y < R.y1;
+  if (inside(ax, ay) || inside(bx, by)) return false;          // wie al binnen staat, loopt gewoon recht
+  let t0 = 0, t1 = 1;
+  const dx = bx - ax, dy = by - ay;
+  for (const [p, q] of [[-dx, ax - R.x0], [dx, R.x1 - ax], [-dy, ay - R.y0], [dy, R.y1 - ay]]) {
+    if (Math.abs(p) < 1e-9) { if (q < 0) return false; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+    else { if (r < t0) return false; if (r < t1) t1 = r; }
+  }
+  return t0 < t1;
+}
+/* het volgende punt op de kortste weg van a naar b buiten de burcht */
+function steer(ax, ay, bx, by) {
+  const R = castleBox();
+  if (!R || !segHitsBox(ax, ay, bx, by, R)) return [bx, by];
+  const N = [[ax, ay], [bx, by], ...R.ring], dist = N.map(() => 1e9), prev = N.map(() => -1), done = N.map(() => false);
+  dist[0] = 0;
+  for (let k = 0; k < N.length; k++) {
+    let u = -1;
+    for (let i = 0; i < N.length; i++) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i;
+    if (u < 0 || dist[u] >= 1e9) break;
+    done[u] = true;
+    for (let v = 0; v < N.length; v++) {
+      if (done[v] || segHitsBox(N[u][0], N[u][1], N[v][0], N[v][1], R)) continue;
+      const d = dist[u] + Math.hypot(N[u][0] - N[v][0], N[u][1] - N[v][1]);
+      if (d < dist[v]) { dist[v] = d; prev[v] = u; }
+    }
+  }
+  if (prev[1] < 0) return [bx, by];
+  let i = 1;
+  while (prev[i] !== 0) i = prev[i];
+  return N[i];
+}
+const onMission = kind => !!B && B.defenders.some(u => u.mission && (!kind || u.mission.kind === kind));
+function sendOut(u, o) {
+  const g = o.gate;
+  u.mission = Object.assign({ phase: 'out', t: 0, delay: 0, cap: 34, way: [[g.ix, g.iy], [g.cx, g.cy], [g.ox, g.oy]], wi: 0, hit: false, idle: 0 }, o);
+  u.moving = false;
+}
+function goBack(u) {
+  const m = u.mission, g = m.gate;
+  m.way = m.phase === 'out' && m.wi < 2 ? [[g.ix, g.iy]] : [[g.ox, g.oy], [g.cx, g.cy], [g.ix, g.iy]];
+  m.phase = 'back'; m.wi = 0;
+}
+/* Geeft true als de eenheid door een opdracht wordt bestuurd; anders loopt de gewone verdediger-logica */
+function updateMission(u, dt, b) {
+  const m = u.mission, d = TROOPS[u.t], g = m.gate;
+  if (m.delay > 0) { m.delay -= dt; return false; }        // wacht zijn beurt in de rij af
+  m.t += dt; u.cd -= dt;
+  if (m.t > m.cap + 12) { u.mission = null; return false; }  // noodrem: nooit eeuwig buiten blijven
+  if (m.t > m.cap && m.phase !== 'back') goBack(u);
+  if ((u.x - g.cx) ** 2 + (u.y - g.cy) ** 2 < 9) g.s.sortieOpen = B.time + 1.2;   // de poort staat open zolang er iemand doorheen rijdt
+  const mounted = u.t === 'knight';
+  const speed = 2.7 * b.speed * (mounted ? 1.1 * RIDE : 1);
+  let tx = u.x, ty = u.y;
+  if (m.phase === 'out' || m.phase === 'back') {
+    const w = m.way[m.wi];
+    tx = w[0]; ty = w[1];
+    if (m.phase === 'back' && m.wi === 0) [tx, ty] = steer(u.x, u.y, tx, ty);       // eerst buitenom terug naar de poort
+    if ((w[0] - u.x) ** 2 + (w[1] - u.y) ** 2 < .06) {
+      if (++m.wi >= m.way.length) {
+        if (m.phase === 'back') { u.mission = null; u.moving = false; return false; }
+        m.phase = m.role;
+      }
+    }
+  }
+  if (m.phase === 'fight') {
+    let t = m.tgt;
+    if (!t || t.dead) { t = m.tgt = m.targets.find(e => !e.dead) || nearestEnemy(u.x, u.y, 14); }
+    if (!t) { m.idle += dt; if (m.idle > 1.2) goBack(u); }
+    else {
+      m.idle = 0; [tx, ty] = steer(u.x, u.y, t.x, t.y);
+      const big = ENEMIES[t.type].big;
+      if (Math.hypot(t.x - u.x, t.y - u.y) < d.range + (ENEMIES[t.type].r || .3) + .35) {
+        tx = u.x; ty = u.y;
+        if (!m.hit) { m.hit = true; hurtEnemy(t, t.max * (big ? .22 : .35), 'stone'); burst(t.x, t.y, '#ffe08a', 12, 3.2); sfx('clang'); }   // de eerste lanssteek
+        else if (u.cd <= 0) { hurtEnemy(t, d.dmg * b.dmg * (big ? 2.6 : 1.4), 'melee'); u.cd = 1 / d.rate; if (Math.random() < .3) sfx('clang'); }
+      }
+    }
+  } else if (m.phase === 'chase') {
+    const t = nearestEnemy(u.x, u.y, 80, e => e.flee);
+    if (t) [tx, ty] = steer(u.x, u.y, t.x, t.y);
+  } else if (m.phase === 'cover') {
+    tx = g.ox + g.dx * 1.4 + u.jx * 5; ty = g.oy + g.dy * 1.4 + u.jy * 5;
+    if (Math.hypot(tx - u.x, ty - u.y) < .15) { tx = u.x; ty = u.y; }
+  }
+  // wie onderweg iets raakt, slaat
+  if (u.cd <= 0 && m.phase !== 'back') {
+    const close = nearestEnemy(u.x, u.y, d.range + .25);
+    if (close) { hurtEnemy(close, d.dmg * b.dmg * (mounted ? 1.4 : 1), 'melee'); u.cd = 1 / d.rate; }
+  }
+  const dx = tx - u.x, dy = ty - u.y, L = Math.hypot(dx, dy);
+  if (L > .05) {
+    const v = Math.min(L, speed * dt);
+    u.x += dx / L * v; u.y += dy / L * v; u.ang = Math.atan2(dy, dx); u.moving = true;
+    if (mounted && B.fx.length < 400 && (u.dust = (u.dust || 0) - dt) <= 0) {
+      u.dust = .07;
+      B.fx.push({ x: u.x - Math.cos(u.ang) * .35, y: u.y - Math.sin(u.ang) * .35, vx: rnd(-.3, .3), vy: rnd(-.3, .3), life: .55, color: '#cdb78d', size: rnd(.1, .2) });
+    }
+  } else u.moving = false;
   return true;
 }
-function pursue(yes) {
-  if (!B || !B.prompt) return;
-  B.prompt = null;
-  const has = t => B.defenders.filter(d => d.t === t && !d.dead);
-  let strong = false;
-  if (yes) {
-    const power = has('knight').length * 3 + has('spear').length + hallSum('stables') * 4;
-    const ambush = (8 + B.wave * 1.1) * rnd(.8, 1.2);
-    strong = power > ambush;
-    if (strong) {
-      const k = B.mode === 'storm' ? .5 : .6, [g, x] = reward((25 + B.wave * 6) * k, (20 + B.wave * 4) * k);
-      B.stats.gold += g; B.stats.exp += x;
-      for (const e of B.enemies) if (e.flee && !e.dead) e.dead = true;
-      say(`Het was een hinderlaag, maar je ruiterij hakt ze in de pan! +${fmt(g)} goud.`, 'good');
-    } else {
-      let lost = 0;
-      for (const u of [...has('knight'), ...has('spear')]) if (Math.random() < .35) { hurtDefender(u, 1e9); lost++; }
-      say(`Hinderlaag! ${lost} man komt niet terug.`, 'bad');
-    }
-  } else say('Je houdt de poorten dicht. Verstandig.', 'info');
-  // de tweede aanval volgt hoe dan ook langs een andere kant
+
+const sortieFoes = () => B.enemies.filter(e => !e.dead && !ENEMIES[e.type].sap);
+function canSortie() {
+  return !!B && B.phase === 'fight' && !B.sortieUsed && hallSum('stables') > 0 && !onMission('sortie')
+    && B.defenders.filter(d => d.t === 'knight' && !d.dead && !d.mission).length >= 2
+    && !!bestGate(CX, CY) && sortieFoes().length > 0;
+}
+function sortie() {
+  if (!canSortie()) return false;
+  const knights = B.defenders.filter(d => d.t === 'knight' && !d.dead && !d.mission);
+  const lvl = hallSum('stables');
+  const foes = sortieFoes();
+  const bigs = foes.filter(e => ENEMIES[e.type].big).sort((a, b) => (ENEMIES[b.type].bomb ? 1 : 0) - (ENEMIES[a.type].bomb ? 1 : 0));
+  const n = Math.min(bigs.length, Math.floor(knights.length / 3) + lvl);
+  const big = n > 0;
+  const targets = big ? bigs.slice(0, n)
+    : foes.slice().sort((a, b) => Math.hypot(a.x - CX, a.y - CY) - Math.hypot(b.x - CX, b.y - CY)).slice(0, Math.max(2, Math.ceil(knights.length * 1.5)));
+  const head = targets.slice(0, 3);
+  const gate = bestGate(head.reduce((a, e) => a + e.x, 0) / head.length, head.reduce((a, e) => a + e.y, 0) / head.length);
+  knights.forEach((u, i) => sendOut(u, { kind: 'sortie', role: 'fight', gate, targets, tgt: targets[i % targets.length], delay: i * .28 }));
+  B.sortieUsed = true; B.sortieAt = B.time; B.sortieRun = { units: knights, targets, big }; sfx('horn');
+  say(`Uitval! ${knights.length} ridders rijden door de poort naar buiten${big ? `, recht op ${n === 1 ? 'een belegwerktuig' : n + ' belegwerktuigen'} af` : ''}.`, 'good');
+  return true;
+}
+function sortieStep() {
+  const r = B.sortieRun;
+  if (!r || onMission('sortie')) return;
+  B.sortieRun = null;
+  const hit = r.targets.filter(e => e.dead).length, lost = r.units.filter(u => u.dead).length;
+  say(`De ridders zijn terug achter de muren: ${hit ? `${hit} ${r.big ? 'belegwerktuig(en) vernield' : 'vijand(en) omgehakt'}` : 'geen doelwit geveld'}${lost ? `, ${lost} ridder(s) sneuvelden` : ''}.`, lost || !hit ? 'info' : 'good');
+}
+
+/* de tweede aanval volgt hoe dan ook langs een andere kant */
+function secondAttack(strong) {
   const other = weakestSide(analyzeSides(sectorCounts()));
   const n = Math.round(budgetFor(B.wave) * (strong ? .2 : .4));
   for (let i = 0; i < n; i++) spawnEnemy(i % 4 === 0 ? 'ladder' : 'foot', other, 7 + i * .25);
   B.ambushSide = other; B.ambushAt = B.time + 7;
+}
+function pursue(yes) {
+  if (!B || !B.prompt) return;
+  B.prompt = null;
+  const has = t => B.defenders.filter(d => d.t === t && !d.dead && !d.mission);
+  const foes = B.enemies.filter(e => e.flee && !e.dead);
+  const knights = has('knight'), spears = has('spear');
+  const gate = foes.length ? bestGate(foes.reduce((a, e) => a + e.x, 0) / foes.length, foes.reduce((a, e) => a + e.y, 0) / foes.length) : null;
+  if (yes && (!gate || !(knights.length || spears.length))) {
+    say(!gate ? 'Zonder werkende poort kan je ruiterij er niet uit. De vijand ontkomt.' : 'Er is niemand om ze achterna te sturen.', 'info');
+    yes = false;
+  } else if (!yes) say('Je houdt de poorten dicht. Verstandig.', 'info');
+  if (!yes) return secondAttack(false);
+  // wie meegaat: de ridders voorop (zonder ridders het voetvolk), de speerdragers dekken de poort
+  const riders = knights.length ? knights : spears.slice(0, 8);
+  const cover = knights.length ? spears : [];
+  const power = knights.length * 3 + spears.length + hallSum('stables') * 4;
+  const ambush = (8 + B.wave * 1.1) * rnd(.8, 1.2);
+  B.chase = { strong: power > ambush, t: 0, riders, cover, done: false, doneAt: 0 };
+  riders.forEach((u, i) => sendOut(u, { kind: 'pursuit', role: 'chase', gate, delay: i * .28 }));
+  cover.forEach((u, i) => sendOut(u, { kind: 'pursuit', role: 'cover', gate, delay: .4 + i * .15 }));
+  sfx('horn');
+  say(`${knights.length ? 'Je ruiterij rijdt' : 'Je mannen rennen'} door de poort naar buiten, de vluchtelingen achterna!`, 'good');
+}
+function resolveChase(c) {
+  const active = c.riders.filter(u => !u.dead);
+  const foes = B.enemies.filter(e => e.flee && !e.dead);
+  c.done = true; c.doneAt = c.t;
+  const lead = active.find(u => u.mission) || active[0];
+  if (c.strong) {
+    const k = B.mode === 'storm' ? .5 : .6, [g, x] = reward((25 + B.wave * 6) * k, (20 + B.wave * 4) * k);
+    B.stats.gold += g; B.stats.exp += x;
+    for (const e of foes) { burst(e.x, e.y, '#ffb347', 8, 2.6); e.dead = true; }
+    sfx('clang');
+    say(`Het was een hinderlaag, maar ${active.some(u => u.t === 'knight') ? 'je ruiterij hakt' : 'je mannen hakken'} ze in de pan! +${fmt(g)} goud.`, 'good');
+  } else {
+    let lost = 0;
+    for (const u of [...active, ...c.cover.filter(u => !u.dead)]) if (Math.random() < .35) { hurtDefender(u, 1e9); lost++; }
+    if (lead) burst(lead.x + Math.cos(lead.ang || 0) * 2.5, lead.y + Math.sin(lead.ang || 0) * 2.5, '#7a1d17', 26, 3.4, .12);
+    sfx('horn');
+    say(`Hinderlaag! ${lost} man komt niet terug.`, 'bad');
+  }
+  secondAttack(c.strong);
+}
+function chaseStep(dt) {
+  const c = B.chase;
+  c.t += dt;
+  if (!c.done) {
+    const active = c.riders.filter(u => !u.dead);
+    const foes = B.enemies.filter(e => e.flee && !e.dead);
+    const close = active.some(u => u.mission && u.mission.phase === 'chase' && foes.some(e => (e.x - u.x) ** 2 + (e.y - u.y) ** 2 < 5));
+    if (close || c.t > 11 || !active.length || !foes.length) resolveChase(c);
+    return;
+  }
+  if (c.t > c.doneAt + 1.2) {                          // iedereen terug naar binnen
+    for (const u of [...c.riders, ...c.cover]) if (!u.dead && u.mission && u.mission.phase !== 'back') goBack(u);
+  }
+  if (!onMission('pursuit')) {
+    B.chase = null;
+    const back = c.riders.filter(u => !u.dead).length;
+    say(`De achtervolgers zijn terug achter de muren${back < c.riders.length ? `, ${c.riders.length - back} niet` : ''}.`, 'info');
+  }
 }
 
 /* ---------- hoofdlus ---------- */
@@ -1846,7 +2045,7 @@ function battleStep(dt) {
   if (B.mode === 'endless') {
     streamStep(dt);
     // de ridders kunnen af en toe opnieuw uitvallen
-    if (B.sortieUsed && B.time - (B.sortieAt || 0) > 90) B.sortieUsed = false;
+    if (B.sortieUsed && B.time - (B.sortieAt || 0) > 90 && !onMission('sortie')) B.sortieUsed = false;
   }
   if (B.lull > 0) {
     if (!B.hold) B.lull -= dt;
@@ -1883,7 +2082,9 @@ function battleStep(dt) {
 
   if (B.ver !== mapVersion) refreshPosts();
   updateShooters(dt, b);
-  for (const u of B.defenders) if (!u.dead) updateDefender(u, dt, b);
+  for (const u of B.defenders) if (!u.dead && !(u.mission && updateMission(u, dt, b))) updateDefender(u, dt, b);
+  if (B.chase) chaseStep(dt);
+  if (B.sortieRun) sortieStep();
   for (let i = 0; i < B.enemies.length; i++) if (!B.enemies[i].dead) updateEnemy(B.enemies[i], dt, sc);
   for (let i = B.proj.length - 1; i >= 0; i--) {
     const p = B.proj[i];
@@ -1900,7 +2101,7 @@ function battleStep(dt) {
   const since = B.time - B.stepStart;
   if (since > 170) for (const e of B.enemies) if (!ENEMIES[e.type].sap) e.flee = true;
   if (since > 200) B.enemies = [];
-  const quiet = !B.queue.length && !B.ambushAt && !B.prompt;
+  const quiet = !B.queue.length && !B.ambushAt && !B.prompt && !B.chase && !onMission();
   if (B.step < B.assaults.length - 1) {
     // de volgende stormloop wacht niet eeuwig op de laatste achterblijvers
     if (quiet && (!B.enemies.length || since > 80)) pauseAssault();
@@ -1924,12 +2125,14 @@ function recoverFallen() {
 function afterFightCleanup() {
   const w = hallSum('workshop');
   for (const s of S.structs) {
-    s.spent = 0; s.filled = false; s.fill = 0; s.open = false;
+    s.spent = 0; s.filled = false; s.fill = 0; s.open = false; s.sortieOpen = 0;
     if (w && s.hp > 0 && s.hp < maxHp(s)) s.hp = Math.min(maxHp(s), s.hp + maxHp(s) * .18 * w);
   }
   const keep = S.structs.find(s => s.t === 'keep'); keep.hp = maxHp(keep);
   computeOutside(); mapVersion++;
   B.proj = []; B.queue = []; B.night = false; B.prompt = null; B.ambushAt = 0;
+  B.chase = null; B.sortieRun = null;
+  for (const u of B.defenders) u.mission = null;
 }
 function endWave() {
   const w = B.wave;
@@ -2482,7 +2685,7 @@ function drawGate(g, s, px, py, T, nb) {
   g.fillStyle = stone;
   const d2 = tier === 3 ? T * .62 : T * .4;
   g.fillRect(-c, -d2, T * .24, d2 * 2); g.fillRect(c - T * .24, -d2, T * .24, d2 * 2);
-  if (s.open) { g.fillStyle = '#7b4c22'; g.fillRect(-c + T * .24, -T * .42, T * .12, T * .42); g.fillRect(c - T * .36, -T * .42, T * .12, T * .42); }
+  if (s.open || (B && s.sortieOpen > B.time)) { g.fillStyle = '#7b4c22'; g.fillRect(-c + T * .24, -T * .42, T * .12, T * .42); g.fillRect(c - T * .36, -T * .42, T * .12, T * .42); }
   else {
     g.fillStyle = '#7b4c22'; g.fillRect(-c + T * .22, -T * .2, T * .56, T * .4);
     g.strokeStyle = tier > 1 ? '#2a2a2e' : '#4a2c10'; g.lineWidth = Math.max(1, T * .07);
@@ -2688,7 +2891,29 @@ function hpBar(g, x, y, w, frac, col) {
 }
 
 /* ---------- eenheden ---------- */
+/* een ridder die uitrijdt: ros, ruiter, lans en wimpel in de rijrichting */
+function drawRider(g, u, x, y, T) {
+  const d = TROOPS[u.t], r = T * .3, a = u.ang || 0, t = performance.now();
+  g.save(); g.translate(x, y);
+  g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(1, r * .55, r * 1.6, r * .8, 0, 0, 7); g.fill();
+  g.rotate(a);
+  const gal = u.moving ? Math.sin(t / 70 + u.jx * 20) * r * .1 : 0;
+  g.fillStyle = '#6b4a2b'; g.beginPath(); g.ellipse(0, 0, r * 1.55, r * .78, 0, 0, 7); g.fill();            // het ros
+  g.fillStyle = '#563a20'; g.beginPath(); g.ellipse(r * 1.55, gal, r * .52, r * .34, .15, 0, 7); g.fill();   // de kop
+  g.fillStyle = '#2f4f86'; g.fillRect(-r * .8, -r * .72, r * 1.2, r * 1.44);                                // het dek in de kleuren van de burcht
+  g.strokeStyle = '#f4ead0'; g.lineWidth = Math.max(1, T * .05); g.strokeRect(-r * .8, -r * .72, r * 1.2, r * 1.44);
+  if (T >= 8) {
+    g.strokeStyle = '#3a2a18'; g.lineWidth = Math.max(1, T * .06);
+    g.beginPath(); g.moveTo(-r * .2, r * .55); g.lineTo(r * 2.9, r * .15); g.stroke();                       // de lans
+    g.fillStyle = '#c1362c'; g.beginPath(); g.moveTo(r * 2.9, r * .15); g.lineTo(r * 2.0, r * .6 + gal); g.lineTo(r * 2.0, r * .05); g.fill();
+  }
+  g.fillStyle = d.color; g.strokeStyle = '#f4ead0'; g.lineWidth = Math.max(1, T * .06);
+  g.beginPath(); g.arc(r * .1, 0, r * .62, 0, 7); g.fill(); g.stroke();                                      // de ruiter
+  g.restore();
+  if (u.hp < u.max) hpBar(g, x - r, y - r - 6, r * 2, u.hp / u.max, '#6fb6e8');
+}
 function drawDefender(g, u, x, y, T) {
+  if (u.t === 'knight' && u.mission && u.mission.delay <= 0) return drawRider(g, u, x, y, T);
   const d = TROOPS[u.t], r = T * (u.t === 'knight' ? .3 : .24);
   g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(x + 1, y + r * .7, r, r * .55, 0, 0, 7); g.fill();
   g.fillStyle = d.color; g.strokeStyle = '#f4ead0'; g.lineWidth = Math.max(1, T * .07);
@@ -7317,7 +7542,7 @@ function battlePanel() {
     for (const id of B.plan.tactics) if (!S.seen[id]) { const t = TACTICS.find(a => a.id === id); h += `<p class="fx"><b>Nieuwe list: ${t.name}.</b> ${t.desc} <em>Tegenzet: ${t.counter}</em></p>`; }
     h += '</div>';
   }
-  if (B.prompt) h += `<div class="card alert"><h3>De vijand vlucht!</h3><p>Achtervolgen levert buit op, als het geen valstrik is. Je hebt ${Math.max(0, Math.ceil(B.prompt.until - B.time))} seconden.</p><div class="btns"><button class="btn warn" data-act="pursue" data-v="1">Achtervolg</button><button class="btn primary" data-act="pursue" data-v="0">Blijf binnen</button></div></div>`;
+  if (B.prompt) h += `<div class="card alert"><h3>De vijand vlucht!</h3><p>Achtervolgen levert buit op, als het geen valstrik is. Je ruiters rijden dan door je poort naar buiten. Je hebt ${Math.max(0, Math.ceil(B.prompt.until - B.time))} seconden.</p><div class="btns"><button class="btn warn" data-act="pursue" data-v="1">Achtervolg</button><button class="btn primary" data-act="pursue" data-v="0">Blijf binnen</button></div></div>`;
   const c = sectorCounts(), threat = { N: 0, O: 0, Z: 0, W: 0 };
   for (const e of B.enemies) if (!e.dead) threat[sideOf(e.x | 0, e.y | 0)]++;
   h += '<div class="card"><h4>Verdeel je troepen</h4><div class="btns"><button class="btn primary wide" data-act="even">⚖ Verdeel eerlijk over de muren (V)</button></div><div class="compass">';
@@ -7327,7 +7552,7 @@ function battlePanel() {
   }
   h += `</div><div class="seg">${[[1, '1'], [5, '5'], [10, '10'], [999, 'Alles']].map(([v, l]) => `<button class="${UI.moveAmt === v ? 'on' : ''}" data-act="amt" data-v="${v}">${l}</button>`).join('')}</div>`;
   h += `<p class="note">${UI.moveFrom ? `Tik nu waar de troepen van ${SIDE_LABEL[UI.moveFrom]} heen moeten.` : 'Tik op een kant om troepen weg te halen, dan op het doel. De labels op de kaart werken ook.'}</p>`;
-  h += `<div class="btns">${UI.moveFrom && UI.moveFrom !== 'R' ? `<button class="btn primary" data-act="reinf">Versterk ${SIDE_LABEL[UI.moveFrom]}</button>` : ''}${hallSum('stables') && fight ? `<button class="btn" data-act="sortie" ${canSortie() ? '' : 'disabled'}>Uitval met ridders</button>` : ''}</div></div>`;
+  h += `<div class="btns">${UI.moveFrom && UI.moveFrom !== 'R' ? `<button class="btn primary" data-act="reinf">Versterk ${SIDE_LABEL[UI.moveFrom]}</button>` : ''}${hallSum('stables') && fight ? `<button class="btn" data-act="sortie" ${canSortie() ? '' : 'disabled'}>${onMission('sortie') ? 'De ridders zijn buiten…' : 'Uitval met ridders'}</button>` : ''}</div>${hallSum('stables') && fight && !liveGates().length ? '<p class="note">Een uitval of achtervolging vraagt een poort in je muur: daar rijden de ridders door naar buiten.</p>' : ''}</div>`;
   h += `<div class="card log">${B.msgs.slice(-6).reverse().map(m => `<p class="${m.kind}">${m.text}</p>`).join('') || '<p>Nog niets te melden.</p>'}</div>`;
   if (!B.tutorial) h += `<div class="btns"><button class="btn" data-act="bstop">${B.mode === 'storm' ? 'De burcht overgeven' : fight ? 'Aanval opgeven' : 'Toch niet'}</button></div>`;
   return h;
